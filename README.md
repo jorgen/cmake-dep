@@ -68,7 +68,7 @@ For local development of cmake-dep itself, point FetchContent at a checkout:
 
 | Guide | Covers |
 |---|---|
-| [Declaring dependencies](docs/dependencies.md) | Archives, git commits, single files, patches, `LAZY`, overrides and system copies, optional dependencies, transitive dependencies, the lockfile |
+| [Declaring dependencies](docs/dependencies.md) | Archives, git commits, single files, patches, `LAZY`, overrides, system copies and local checkouts, optional dependencies, transitive dependencies, the lockfile |
 | [Source cache and mirrors](docs/caching-and-mirrors.md) | Cache layout and safety, mirrors, authentication, write-back, cache maintenance, proxies/certificates, settings |
 | [Binary packages](docs/binary-packages.md) | `CmDepBinaryPackage`, build keys, binary mirrors, signing, relocation, Debug/Release |
 | [The `cmdep` command](docs/cmdep.md) | Every command and option |
@@ -307,6 +307,7 @@ config file `~/.config/cmake-dep/config.cmake`, in that order of precedence
 | `CMDEP_LOCK_FILE` | `cmdep.lock` next to the packages file | Lockfile |
 | `CMDEP_LOCKED` | `OFF` | Fail the configure if the lockfile is out of date |
 | `CMDEP_TLS_CAINFO` | *(none)* | CA bundle for all downloads/uploads (corporate proxies) |
+| `CMDEP_SOURCE_DIR_<DEP>` | *(none)* | Build package `<dep>` from this local tree instead of fetching it ([details](docs/dependencies.md#building-against-a-local-checkout)) |
 
 ## Requirements
 

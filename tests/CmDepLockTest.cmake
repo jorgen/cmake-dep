@@ -200,6 +200,31 @@ file(REMOVE_RECURSE "${CACHE_DIR}")
 cmdep(rc log --project root -DROOT_USE_SYSTEM_COMMON=ON fetch)
 check("rc EQUAL 0 AND NOT EXISTS \"${CACHE_DIR}/common-1.0-${SC}\"" "the root's USE_SYSTEM knob applies to a transitive package")
 
+# --- L9. CMDEP_SOURCE_DIR_<DEP>: a local tree replaces a package for the whole build ------------
+set(LOCAL_ZLIB "${WORK_DIR}/local-zlib")
+file(WRITE "${LOCAL_ZLIB}/CMakeLists.txt" "add_library(zlib INTERFACE)\nset_property(GLOBAL APPEND PROPERTY ZLIB_SEEN local)\n")
+configure_root(rc log res "${WORK_DIR}/b9" -DCMDEP_SOURCE_DIR_ZLIB=${LOCAL_ZLIB})
+string(FIND "${log}" "zlib: using the local tree" _loc)
+check("rc EQUAL 0 AND res STREQUAL \"zlib=local;pat=patched\" AND NOT _loc EQUAL -1" "CMDEP_SOURCE_DIR_ZLIB replaces a locked transitive package for every project")
+set(LOCAL_LIBA "${WORK_DIR}/local-libA")
+file(COPY "${WORK_DIR}/src/libA-1.0/" DESTINATION "${LOCAL_LIBA}")
+file(APPEND "${LOCAL_LIBA}/CMakeLists.txt" "set_property(GLOBAL PROPERTY LIBA_LOCAL yes)\n")
+file(APPEND "${ROOT}/CMakeLists.txt" "get_property(_la GLOBAL PROPERTY LIBA_LOCAL)\nfile(APPEND \"\${CMAKE_BINARY_DIR}/result.txt\" \";libA=\${_la}\")\n")
+file(REMOVE_RECURSE "${WORK_DIR}/b9b")
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -E env CMDEP_CONFIG=${WORK_DIR}/no-such-config.cmake --unset=CMDEP_MIRRORS
+            CMDEP_SOURCE_DIR_LIBA=${LOCAL_LIBA}
+            ${CMAKE_COMMAND} -S "${ROOT}" -B "${WORK_DIR}/b9b" -DCMDEP_DIR=${CACHE_DIR}
+    RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)
+set(res "")
+if (EXISTS "${WORK_DIR}/b9b/result.txt")
+    file(READ "${WORK_DIR}/b9b/result.txt" res)
+endif ()
+check("rc EQUAL 0 AND res STREQUAL \"zlib=1.3;pat=patched;libA=yes\"" "CMDEP_SOURCE_DIR_LIBA from the environment replaces a root declaration; its deps still resolve")
+configure_root(rc log res "${WORK_DIR}/b9c" -DCMDEP_SOURCE_DIR_ZLIB=${WORK_DIR}/no-such-dir)
+string(FIND "${log}" "which is not a directory" _nodir)
+check("NOT rc EQUAL 0 AND NOT _nodir EQUAL -1" "CMDEP_SOURCE_DIR_<DEP> pointing at a missing directory fails the configure")
+
 if (RESULT_FILE)
     file(WRITE "${RESULT_FILE}" "${_failures}")
 endif ()

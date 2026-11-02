@@ -407,6 +407,7 @@ function(_CmDepApplyLock root_dir)
     get_filename_component(_lock_name "${_lock_file}" NAME)
     foreach (_name IN LISTS _names)
         get_property(_by GLOBAL PROPERTY CMDEP_LOCK_${_name}_DECLARED_BY)
+        _CmDepLocalOverride(${_name})
         _CmDepRegistryGet(${_name} _found)
         if (_found OR _by STREQUAL ".")
             continue()  # the root decides about its own declarations

@@ -819,6 +819,34 @@ function(_CmDepRegistrySet name src version hash use_system by)
     set_property(GLOBAL PROPERTY CMDEP_REG_${name}_BY "${by}")
 endfunction()
 
+# CMDEP_SOURCE_DIR_<DEP>=<dir> (variable > env > config file; <DEP> is the name
+# upper-cased, like the other knobs) builds <name> from a local tree instead of
+# fetching it. It is registered before any declaration or the lockfile can
+# resolve the package, so every project in the build uses that tree.
+function(_CmDepLocalOverride name)
+    get_property(_done GLOBAL PROPERTY CMDEP_REG_${name}_HASH SET)
+    if (_done)
+        return()
+    endif ()
+    string(TOUPPER "${name}" _dep)
+    string(MAKE_C_IDENTIFIER "${_dep}" _dep)
+    _CmDepSetting(_dir CMDEP_SOURCE_DIR_${_dep} "")
+    if (_dir STREQUAL "")
+        return()
+    endif ()
+    if (CMAKE_SOURCE_DIR)
+        set(_base "${CMAKE_SOURCE_DIR}")
+    else ()
+        set(_base "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif ()
+    get_filename_component(_dir "${_dir}" ABSOLUTE BASE_DIR "${_base}")
+    if (NOT IS_DIRECTORY "${_dir}")
+        message(FATAL_ERROR "cmake-dep: CMDEP_SOURCE_DIR_${_dep} is set to '${_dir}', which is not a directory")
+    endif ()
+    message(STATUS "cmake-dep: ${name}: using the local tree ${_dir} (CMDEP_SOURCE_DIR_${_dep})")
+    _CmDepRegistrySet(${name} "${_dir}" "local" "LOCAL=${_dir}" OFF "CMDEP_SOURCE_DIR_${_dep}")
+endfunction()
+
 # Who is declaring right now (for messages).
 function(_CmDepDeclarer out_var)
     get_property(_in_root GLOBAL PROPERTY CMDEP_IN_ROOT)
@@ -985,6 +1013,7 @@ macro(_CmDepFetchPackageImpl name version url url_hash)
     set(_cmdep_eff_hash "${_cmdep_algo}=${${_cmdep_var_hash}}")
 
     _CmDepLockCheckRoot(${name} "${url_hash}" "${_cmdep_eff_hash}" "${version}")
+    _CmDepLocalOverride(${name})
     _CmDepReuseRegistered(${name} "${_cmdep_eff_version}" "${_cmdep_eff_hash}")
     if (NOT _cmdep_reused)
         set(_cmdep_src "")
@@ -1077,7 +1106,8 @@ macro(_CmDepFetchGitImpl name version repo commit)
     _CmDepCheckCommit(${name} "${_cmdep_fg_commit}")
 
     # Pinned: compare with the lock like an archive. Unpinned: identity is the
-    # commit until its hash is known.
+    # commit until its hash is known (not needed when a local tree overrides it).
+    _CmDepLocalOverride(${name})
     if (NOT _cmdep_use_system AND _cmdep_fg_hex STREQUAL "")
         _CmDepRegistryGet(${name} _cmdep_reg_found)
         if (NOT _cmdep_reg_found)

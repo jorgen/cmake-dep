@@ -344,6 +344,7 @@ the default":
 | `CMDEP_MIRROR_TIMEOUT` | `10` | Inactivity timeout in seconds for mirror downloads and pushes |
 | `CMDEP_MIRROR_HTTPHEADER` | *(none)* | One HTTP header (e.g. `Authorization: Bearer …`) for mirror requests only |
 | `CMDEP_TLS_CAINFO` | *(none)* | CA bundle for all cmake-dep downloads and uploads |
+| `CMDEP_SOURCE_DIR_<DEP>` | *(none)* | Build package `<dep>` from a local tree, for the whole build ([details](dependencies.md#building-against-a-local-checkout)) |
 | `CMDEP_LOCK_FILE` | `cmdep.lock` next to the packages file | Lockfile to use ([dependencies](dependencies.md#the-lockfile)) |
 | `CMDEP_LOCKED` | `OFF` | Fail the configure if the lockfile is out of date |
 | `CMDEP_MIRROR_OUT` | *(none)* | `CmDepMirror.cmake` only: the mirror to populate |

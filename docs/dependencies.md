@@ -130,6 +130,23 @@ The root project's `USE_SYSTEM` knobs also work for **transitive** packages that
 lockfile: `-DMYPROJ_USE_SYSTEM_ZLIB=ON` switches zlib to the system copy for every project in the
 build.
 
+### Building against a local checkout
+
+To work on a dependency and its consumer together, point the package at your checkout:
+
+```bash
+cmake -B build -DCMDEP_SOURCE_DIR_VIO=$HOME/dev/vio
+```
+
+`CMDEP_SOURCE_DIR_<DEP>` (`<DEP>` is the package name upper-cased, like the other knobs) skips the
+fetch and registers that tree for the whole build, before any declaration or the lockfile can
+resolve the package. Every project that declares `vio`, directly or transitively, gets your
+checkout, and the configure prints `vio: using the local tree …`. The tree is used as is: no hash
+check, no patches, and nothing is written to the cache. The package's own dependencies still
+resolve normally. Like the other settings it can also be an environment variable or a line in
+the [config file](caching-and-mirrors.md#settings-reference), which is convenient for a checkout
+you always want to use.
+
 ## Optional and test-only dependencies
 
 A packages file is CMake, so declarations can be conditional:
