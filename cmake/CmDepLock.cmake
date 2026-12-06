@@ -128,11 +128,40 @@ function(_CmDepFindPackagesFileIn out_var dir)
     foreach (_c cmdep-packages.cmake CMake/3rdPartyPackages.cmake cmake/3rdPartyPackages.cmake
                 cmake/packages.cmake CMake/packages.cmake)
         if (EXISTS "${dir}/${_c}")
-            set(_f "${_c}")
+            _CmDepSpellingOnDisk(_f "${dir}" "${_c}")
             break()
         endif ()
     endforeach ()
     set(${out_var} "${_f}" PARENT_SCOPE)
+endfunction()
+
+# <rel> as it is spelled on disk. Where the file system ignores case, EXISTS
+# accepts cmake/ for CMake/, and what it accepted would go into a lock that is
+# also read where the file system does not.
+function(_CmDepSpellingOnDisk out_var dir rel)
+    set(_at "${dir}")
+    set(_spelled "")
+    string(REPLACE "/" ";" _parts "${rel}")
+    foreach (_part IN LISTS _parts)
+        string(TOLOWER "${_part}" _want)
+        file(GLOB _entries RELATIVE "${_at}" "${_at}/*")
+        if (NOT _part IN_LIST _entries)
+            foreach (_e IN LISTS _entries)
+                string(TOLOWER "${_e}" _have)
+                if (_have STREQUAL _want)
+                    set(_part "${_e}")
+                    break()
+                endif ()
+            endforeach ()
+        endif ()
+        string(APPEND _at "/${_part}")
+        if (_spelled STREQUAL "")
+            set(_spelled "${_part}")
+        else ()
+            string(APPEND _spelled "/${_part}")
+        endif ()
+    endforeach ()
+    set(${out_var} "${_spelled}" PARENT_SCOPE)
 endfunction()
 
 # Populates a (locked or candidate) package, applying its patches relative to
@@ -397,41 +426,101 @@ function(_CmDepLoadLock lock_file)
     set_property(GLOBAL PROPERTY CMDEP_LOCK_FILE_PATH "${lock_file}")
 endfunction()
 
-# Fetches every locked package the root did not declare itself and registers it,
-# so dependencies that declare it get the locked copy. The root project's
-# <PREFIX>_USE_SYSTEM_<DEP> knob works for these transitive packages too.
+# Fetches every locked package the root did not declare itself and that the
+# build reaches, and registers it, so dependencies that declare it get the
+# locked copy. The root project's <PREFIX>_USE_SYSTEM_<DEP> knob works for
+# these transitive packages too.
+#
+# A package the build does not reach is left alone: the lock is written with
+# every option on, and a dependency the root declares behind an option that is
+# off now (an example's toolkit, say) would otherwise have all of its own
+# dependencies fetched for a build that has none of it.
 function(_CmDepApplyLock root_dir)
-    get_property(_names GLOBAL PROPERTY CMDEP_LOCK_NAMES)
+    # For _CmDepApplyLocked, which is also called from a dependency's scope:
+    # patches are found from the root, and the USE_SYSTEM knob is the root's.
     _CmDepProjectPrefix(_prefix)
+    set_property(GLOBAL PROPERTY CMDEP_LOCK_ROOT_DIR "${root_dir}")
+    set_property(GLOBAL PROPERTY CMDEP_LOCK_ROOT_PREFIX "${_prefix}")
+    get_property(_names GLOBAL PROPERTY CMDEP_LOCK_NAMES)
+    foreach (_name IN LISTS _names)
+        _CmDepLocalOverride(${_name})
+    endforeach ()
+    # Until nothing more is reached: a package may come before one that asks for it.
+    set(_more TRUE)
+    while (_more)
+        set(_more FALSE)
+        foreach (_name IN LISTS _names)
+            get_property(_done GLOBAL PROPERTY CMDEP_REG_${_name}_HASH SET)
+            if (_done)
+                continue()
+            endif ()
+            _CmDepLockReached(_reached ${_name})
+            if (_reached)
+                _CmDepApplyLocked(${_name})
+                get_property(_done GLOBAL PROPERTY CMDEP_REG_${_name}_HASH SET)
+                if (_done)
+                    set(_more TRUE)
+                endif ()
+            endif ()
+        endforeach ()
+    endwhile ()
+endfunction()
+
+# Whether one of the projects the lock says ask for <name> is in this build.
+function(_CmDepLockReached out_var name)
+    get_property(_requests GLOBAL PROPERTY CMDEP_LOCK_${name}_REQUESTED_BY)
+    set(_reached FALSE)
+    if (NOT _requests)
+        set(_reached TRUE)  # a lock that does not say who asks: everything, as before
+    endif ()
+    foreach (_request IN LISTS _requests)
+        string(REGEX REPLACE "=.*$" "" _who "${_request}")
+        get_property(_in GLOBAL PROPERTY CMDEP_REG_${_who}_HASH SET)
+        if (_in)
+            set(_reached TRUE)
+            break()
+        endif ()
+    endforeach ()
+    set(${out_var} ${_reached} PARENT_SCOPE)
+endfunction()
+
+# Fetches one locked package and registers it. Nothing to do when there is no
+# lock or <name> is not in it, when it is resolved already, or when it is the
+# root's own declaration, which the root decides about. Also called when a
+# dependency declares a package: one _CmDepApplyLock left alone, because the
+# lock did not know this project asks for it, still comes from the lock.
+function(_CmDepApplyLocked name)
+    get_property(_active GLOBAL PROPERTY CMDEP_LOCK_ACTIVE)
+    get_property(_in_root GLOBAL PROPERTY CMDEP_IN_ROOT)
+    get_property(_locked GLOBAL PROPERTY CMDEP_LOCK_${name}_HASH SET)
+    get_property(_done GLOBAL PROPERTY CMDEP_REG_${name}_HASH SET)
+    get_property(_by GLOBAL PROPERTY CMDEP_LOCK_${name}_DECLARED_BY)
+    if (NOT _active OR _in_root OR NOT _locked OR _done OR _by STREQUAL ".")
+        return()
+    endif ()
+    get_property(_root_dir GLOBAL PROPERTY CMDEP_LOCK_ROOT_DIR)
     get_property(_lock_file GLOBAL PROPERTY CMDEP_LOCK_FILE_PATH)
     get_filename_component(_lock_name "${_lock_file}" NAME)
-    foreach (_name IN LISTS _names)
-        get_property(_by GLOBAL PROPERTY CMDEP_LOCK_${_name}_DECLARED_BY)
-        _CmDepLocalOverride(${_name})
-        _CmDepRegistryGet(${_name} _found)
-        if (_found OR _by STREQUAL ".")
-            continue()  # the root decides about its own declarations
-        endif ()
-        foreach (_f VERSION URL GIT COMMIT HASH DECLARED_IN PATCHES)
-            get_property(_${_f} GLOBAL PROPERTY CMDEP_LOCK_${_name}_${_f})
-        endforeach ()
-        string(TOUPPER "${_name}" _dep)
-        string(MAKE_C_IDENTIFIER "${_dep}" _dep)
-        option(${_prefix}_USE_SYSTEM_${_dep} "Use a system-installed ${_name} instead of fetching" OFF)
-        if (${_prefix}_USE_SYSTEM_${_dep})
-            _CmDepRegistrySet(${_name} "" "${_VERSION}" "${_HASH}" ON "${_lock_name}")
-            continue()
-        endif ()
-        if (_GIT)
-            set(_kind GIT)
-        else ()
-            set(_kind ARCHIVE)
-        endif ()
-        get_property(_dsrc GLOBAL PROPERTY CMDEP_REG_${_by}_SOURCE_DIR)
-        _CmDepPopulateDeclared(_src ${_name} ${_kind} "${_VERSION}" "${_URL}" "${_GIT}" "${_COMMIT}"
-            "${_HASH}" "${_PATCHES}" "${_by}" "${_DECLARED_IN}" "${root_dir}" "${_dsrc}")
-        _CmDepRegistrySet(${_name} "${_src}" "${_VERSION}" "${_HASH}" OFF "${_lock_name}, via ${_by}")
+    foreach (_f VERSION URL GIT COMMIT HASH DECLARED_IN PATCHES)
+        get_property(_${_f} GLOBAL PROPERTY CMDEP_LOCK_${name}_${_f})
     endforeach ()
+    get_property(_prefix GLOBAL PROPERTY CMDEP_LOCK_ROOT_PREFIX)
+    string(TOUPPER "${name}" _dep)
+    string(MAKE_C_IDENTIFIER "${_dep}" _dep)
+    option(${_prefix}_USE_SYSTEM_${_dep} "Use a system-installed ${name} instead of fetching" OFF)
+    if (${_prefix}_USE_SYSTEM_${_dep})
+        _CmDepRegistrySet(${name} "" "${_VERSION}" "${_HASH}" ON "${_lock_name}")
+        return()
+    endif ()
+    if (_GIT)
+        set(_kind GIT)
+    else ()
+        set(_kind ARCHIVE)
+    endif ()
+    get_property(_dsrc GLOBAL PROPERTY CMDEP_REG_${_by}_SOURCE_DIR)
+    _CmDepPopulateDeclared(_src ${name} ${_kind} "${_VERSION}" "${_URL}" "${_GIT}" "${_COMMIT}"
+        "${_HASH}" "${_PATCHES}" "${_by}" "${_DECLARED_IN}" "${_root_dir}" "${_dsrc}")
+    _CmDepRegistrySet(${name} "${_src}" "${_VERSION}" "${_HASH}" OFF "${_lock_name}, via ${_by}")
 endfunction()
 
 # Prints the locked graph as a tree.

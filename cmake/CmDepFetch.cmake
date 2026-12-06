@@ -883,8 +883,46 @@ function(_CmDepLockCheckRoot name declared_hash effective_hash declared_version)
         endif ()
         message(WARNING ${_msg})
     elseif (NOT effective_hash STREQUAL declared_hash)
-        message(STATUS "cmake-dep: ${name}: -D override in effect (the lock has ${_lv})")
+        _CmDepProjectPrefix(_prefix)
+        string(TOUPPER "${name}" _dep)
+        string(MAKE_C_IDENTIFIER "${_dep}" _dep)
+        message(STATUS "cmake-dep: ${name}: -D override in effect (the lock has ${_lv}); "
+                       "-U \"${_prefix}_${_dep}_*\" drops it")
     endif ()
+endfunction()
+
+# A knob: a cache entry (-D, ccmake) whose default is what a packages file
+# declares. It follows the declaration until someone sets it: an entry given
+# with -D, or edited to something other than what was declared, is held as it
+# is until it is dropped with -U. Without the bookkeeping a build tree would
+# keep the pin it first saw after the packages file moved it, since a cache
+# entry outlives the default it was made from.
+function(_CmDepKnob var value doc)
+    set(_seen "_CMDEP_DECLARED_${var}")
+    set(_held "_CMDEP_HELD_${var}")
+    if (NOT DEFINED CACHE{${var}})
+        unset(${_held} CACHE)  # new, or dropped with -U
+    else ()
+        get_property(_type CACHE "${var}" PROPERTY TYPE)
+        if (_type STREQUAL "UNINITIALIZED")
+            # Given with -D on this run: it has no type until the set() below.
+            set(${_held} TRUE CACHE INTERNAL "")
+        elseif (NOT DEFINED CACHE{${_held}})
+            # A build tree from before this bookkeeping has no record of what
+            # was declared: it follows if it is where the declaration is now.
+            set(_last "${value}")
+            if (DEFINED CACHE{${_seen}})
+                set(_last "$CACHE{${_seen}}")
+            endif ()
+            if (NOT "$CACHE{${var}}" STREQUAL "${_last}")
+                set(${_held} TRUE CACHE INTERNAL "")
+            elseif (NOT "${_last}" STREQUAL "${value}")
+                set(${var} "${value}" CACHE STRING "${doc}" FORCE)
+            endif ()
+        endif ()
+    endif ()
+    set(${_seen} "${value}" CACHE INTERNAL "")
+    set(${var} "${value}" CACHE STRING "${doc}")
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -1003,9 +1041,9 @@ macro(_CmDepFetchPackageImpl name version url url_hash)
     set(_cmdep_var_hash "${_cmdep_prefix}_${_cmdep_dep}_${_cmdep_algo}")
     set(_cmdep_var_sys "${_cmdep_prefix}_USE_SYSTEM_${_cmdep_dep}")
 
-    set(${_cmdep_var_ver} "${version}" CACHE STRING "Version of ${name} to fetch")
-    set(${_cmdep_var_url} "${url}" CACHE STRING "Source archive URL for ${name}")
-    set(${_cmdep_var_hash} "${_cmdep_hex}" CACHE STRING "${_cmdep_algo} hash for ${name}")
+    _CmDepKnob(${_cmdep_var_ver} "${version}" "Version of ${name} to fetch")
+    _CmDepKnob(${_cmdep_var_url} "${url}" "Source archive URL for ${name}")
+    _CmDepKnob(${_cmdep_var_hash} "${_cmdep_hex}" "${_cmdep_algo} hash for ${name}")
     option(${_cmdep_var_sys} "Use a system-installed ${name} instead of fetching" OFF)
 
     set(_cmdep_eff_version "${${_cmdep_var_ver}}")
@@ -1014,6 +1052,7 @@ macro(_CmDepFetchPackageImpl name version url url_hash)
 
     _CmDepLockCheckRoot(${name} "${url_hash}" "${_cmdep_eff_hash}" "${version}")
     _CmDepLocalOverride(${name})
+    _CmDepApplyLocked(${name})
     _CmDepReuseRegistered(${name} "${_cmdep_eff_version}" "${_cmdep_eff_hash}")
     if (NOT _cmdep_reused)
         set(_cmdep_src "")
@@ -1090,11 +1129,11 @@ macro(_CmDepFetchGitImpl name version repo commit)
         endif ()
     endforeach ()
 
-    set(${_cmdep_prefix}_${_cmdep_dep}_VERSION "${version}" CACHE STRING "Version of ${name}")
-    set(${_cmdep_prefix}_${_cmdep_dep}_GIT_URL "${repo}" CACHE STRING "Git repository of ${name}")
-    set(${_cmdep_prefix}_${_cmdep_dep}_COMMIT "${commit}" CACHE STRING "Git commit of ${name}")
+    _CmDepKnob(${_cmdep_prefix}_${_cmdep_dep}_VERSION "${version}" "Version of ${name}")
+    _CmDepKnob(${_cmdep_prefix}_${_cmdep_dep}_GIT_URL "${repo}" "Git repository of ${name}")
+    _CmDepKnob(${_cmdep_prefix}_${_cmdep_dep}_COMMIT "${commit}" "Git commit of ${name}")
     string(REGEX REPLACE "^[^=]*=" "" _cmdep_fg_hex "${_cmdep_fg_hash}")
-    set(${_cmdep_prefix}_${_cmdep_dep}_SHA256 "${_cmdep_fg_hex}" CACHE STRING "SHA256 of the archive of ${name}'s commit (optional)")
+    _CmDepKnob(${_cmdep_prefix}_${_cmdep_dep}_SHA256 "${_cmdep_fg_hex}" "SHA256 of the archive of ${name}'s commit (optional)")
     option(${_cmdep_prefix}_USE_SYSTEM_${_cmdep_dep} "Use a system-installed ${name} instead of fetching" OFF)
 
     set(_cmdep_eff_version "${${_cmdep_prefix}_${_cmdep_dep}_VERSION}")
@@ -1108,6 +1147,7 @@ macro(_CmDepFetchGitImpl name version repo commit)
     # Pinned: compare with the lock like an archive. Unpinned: identity is the
     # commit until its hash is known (not needed when a local tree overrides it).
     _CmDepLocalOverride(${name})
+    _CmDepApplyLocked(${name})
     if (NOT _cmdep_use_system AND _cmdep_fg_hex STREQUAL "")
         _CmDepRegistryGet(${name} _cmdep_reg_found)
         if (NOT _cmdep_reg_found)

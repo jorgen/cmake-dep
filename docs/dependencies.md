@@ -126,6 +126,17 @@ Every declaration creates cache variables named after the project (`project(mypr
 | `MYPROJ_STRUCTIFY_GIT_URL`, `MYPROJ_STRUCTIFY_COMMIT`, `MYPROJ_STRUCTIFY_SHA256` | Same for git dependencies |
 | `MYPROJ_USE_SYSTEM_LIBUV=ON` | Don't fetch; `CmDepAddPackage` then uses `find_package` |
 
+A knob follows the packages file until you set it: move a pin in the file and an existing build
+tree fetches the new one at its next configure. A knob you gave with `-D`, or edited in the cache,
+is held as it is, also when the file moves on, until you drop it:
+
+```bash
+cmake -U "MYPROJ_LIBUV_*" build
+```
+
+A build tree made before cmake-dep kept track of this follows once its knobs are where the file
+is; one that was already behind is taken for held, so drop its knobs once.
+
 The root project's `USE_SYSTEM` knobs also work for **transitive** packages that are in the
 lockfile: `-DMYPROJ_USE_SYSTEM_ZLIB=ON` switches zlib to the system copy for every project in the
 build.
@@ -247,22 +258,30 @@ The first `CmDepFetch()` of the build (the root):
 
 1. loads `cmdep.lock` (or `CMDEP_LOCK_FILE`);
 2. processes the root packages file, comparing each declaration with the lock;
-3. fetches every *transitive* package in the lock and registers it, applying its patches
-   relative to the packages file that declared it.
+3. fetches every *transitive* package in the lock that the build reaches and registers it,
+   applying its patches relative to the packages file that declared it.
+
+A package is reached when one of the projects that ask for it (`REQUESTED_BY`) is in the build.
+The lock is written with your options on, and a build has them off as often as not: what only a
+dependency behind an option that is off asks for (the toolkit of an example, say, and everything
+the toolkit needs) is not fetched.
 
 When a dependency's own `CmDepFetch()` runs later, every package it declares is already in the
-registry, so the whole build uses the locked versions.
+registry, so the whole build uses the locked versions. A locked package that the lock did not
+list this dependency as asking for is taken from the lock at that point.
 
 | Situation | Behaviour |
 |---|---|
 | Root declaration matches the lock | Silent |
 | Root declaration differs from the lock (you edited the packages file) | Warning: run `cmdep lock`. The packages file is used |
 | Same, with `-DCMDEP_LOCKED=ON` | Configure fails (use this in CI) |
-| `-D…_URL/_SHA256` override of a root declaration | Note; the override is used |
+| `-D…_URL/_SHA256` override of a root declaration | Note, with the `-U` that drops it; the override is used |
 | Root declaration not in the lock | Note; it is used |
 
 `cmdep fetch` and `cmdep mirror` also use the lock, so they cover the whole graph: CI caching
-and mirror population include transitive packages.
+and mirror population include transitive packages. They reach what a configure with the same
+options reaches, so give them the options whose dependencies you want:
+`cmdep mirror <dir> -DMYPROJ_BUILD_EXAMPLES=ON`.
 
 ## Making your project a good dependency
 
