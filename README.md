@@ -49,6 +49,10 @@ cmdep add structify 1.0 https://github.com/jorgen/structify.git --git main
 cmdep lock
 
 cmake -B build && cmake --build build
+
+# later: move a pin -- version, URL or commit, and hash -- and the lock with it
+cmdep update libuv v1.52.0
+cmdep update structify
 ```
 
 `cmdep` lives in `bin/` of this repository (and is installed by `cmake --install`). The packages

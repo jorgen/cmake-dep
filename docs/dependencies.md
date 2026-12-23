@@ -89,6 +89,9 @@ For projects without release archives, or when you need a specific commit.
 - **Without it**, the repository is cloned directly. Git verifies the commit id, so this is safe,
   but mirrors can't be used, and it fails if `direct` is not in `CMDEP_MIRRORS`. The first fetch
   prints the hash to pin.
+- The commit and the hash have to belong together. The archive says which commit it was made from,
+  and a pin with a new commit and the old hash is an error, not the old source out of the cache.
+  `cmdep update <name> [<ref>]` moves both.
 - Needs `git` on `PATH`. Credentials, proxies and certificates come from git's own configuration.
 
 ## Single files: `CmDepFetchFile`
@@ -235,6 +238,11 @@ packages are normally configured as dependencies. To include your own test depen
 the option: `cmdep lock -DMYPROJ_BUILD_TESTS=ON`. Root declarations not in the lock are fine at
 configure time; you get a note suggesting `cmdep lock`.
 
+The lock keeps those options, so give them once: a plain `cmdep lock`, `cmdep lock --check` or
+`cmdep update` uses them again. An option given again replaces the one that was kept, and
+`--reset-options` forgets them all. `CMDEP_*` settings belong to a machine and are not kept. A build
+does not read the options; it has the ones it is configured with.
+
 ### The file
 
 `cmdep.lock` is plain CMake, meant to be committed:
@@ -248,6 +256,10 @@ CmDepLocked(zlib
     DECLARED_IN [==[CMake/3rdPartyPackages.cmake]==]
     REQUESTED_BY [==[libA=1.2]==] [==[libB=1.3]==])
 ```
+
+A lock made with options says `CmDepLockFormat(2)` and lists them, one
+`CmDepLockOption(MYPROJ_BUILD_TESTS [==[ON]==])` each. It needs a cmake-dep that knows them; an older
+one stops and says to update cmake-dep.
 
 Packages appear declarer-first, so each package's declarer (and its patches) is available before
 it. Regenerate it with `cmdep lock` rather than editing it.

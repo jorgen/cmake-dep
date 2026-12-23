@@ -392,6 +392,34 @@ function(_CmDepGitArchiveHash out_hex name repo commit)
     set(${out_hex} "${_hex}" PARENT_SCOPE)
 endfunction()
 
+# The commit a `git archive` tar was made from: git writes it in the header the
+# file starts with. Empty if <file> is something else. No git needed.
+function(_CmDepArchiveCommit out_var file)
+    set(_commit "")
+    if (EXISTS "${file}")
+        file(READ "${file}" _head OFFSET 512 LIMIT 80)
+        if (_head MATCHES "^[0-9]+ comment=([0-9a-f]+)")
+            set(_commit "${CMAKE_MATCH_1}")
+        endif ()
+    endif ()
+    set(${out_var} "${_commit}" PARENT_SCOPE)
+endfunction()
+
+# A git pin says the same thing twice, the commit and the hash of its archive,
+# and the hash is what the cache and the mirrors go by: with the commit moved
+# and the hash left behind they would hand out the old source without a word.
+function(_CmDepCheckPin name url algo hex archive_commit)
+    if (url MATCHES "^git\\+(.+)#([0-9a-fA-F]+)$")
+        string(TOLOWER "${CMAKE_MATCH_2}" _commit)
+        if (archive_commit AND NOT archive_commit STREQUAL _commit)
+            message(FATAL_ERROR "cmake-dep: ${name}: the pin does not match itself: the commit is ${_commit}, "
+                                "but ${algo}=${hex} is the archive of ${archive_commit}. Set both with "
+                                "`cmdep update ${name} ${_commit}` (a build tree that holds an older pin: "
+                                "drop it with -U \"<PREFIX>_<DEP>_*\").")
+        endif ()
+    endif ()
+endfunction()
+
 # Obtains a verified copy of blob <algo>/<hex>. Looks in the local archive
 # store first, then each CMDEP_MIRRORS entry in order (`direct` = <url>).
 # Sets out_path to the verified file -- the store copy, or <work_dir>/download
@@ -405,6 +433,8 @@ function(_CmDepAcquire out_path out_source name url algo hex work_dir)
         file(${algo} "${_store}" _actual)
         if (_actual STREQUAL hex)
             _CmDepTouch("${_store}")
+            _CmDepArchiveCommit(_ac "${_store}")
+            _CmDepCheckPin(${name} "${url}" ${algo} ${hex} "${_ac}")
             set(${out_path} "${_store}" PARENT_SCOPE)
             set(${out_source} "store" PARENT_SCOPE)
             return()
@@ -432,7 +462,7 @@ function(_CmDepAcquire out_path out_source name url algo hex work_dir)
                     file(REMOVE "${_dl}")
                     set(_st BAD)
                     set(_msg "archive of ${_commit} has ${algo} ${_actual}, expected ${hex} (a different "
-                             "git version can produce a different archive; re-pin with `cmdep add --git`)")
+                             "git version can produce a different archive; re-pin with `cmdep update ${name} ${_commit}`)")
                 endif ()
             else ()
                 set(_st DEAD)
@@ -462,6 +492,8 @@ function(_CmDepAcquire out_path out_source name url algo hex work_dir)
             endif ()
         endif ()
         if (_st STREQUAL "OK")
+            _CmDepArchiveCommit(_ac "${_dl}")
+            _CmDepCheckPin(${name} "${url}" ${algo} ${hex} "${_ac}")
             set(${out_path} "${_dl}" PARENT_SCOPE)
             set(${out_source} "${_src}" PARENT_SCOPE)
             return()
@@ -561,6 +593,24 @@ function(_CmDepExportBlob name url algo hex)
     file(LOCK "${_lock}" RELEASE)
 endfunction()
 
+# _CmDepCheckPin for a source that is in the cache. Its stamp says which commit
+# it is; one from before that was written goes by the archive, if it was kept.
+function(_CmDepCheckStamp name url algo hex stamp)
+    if (NOT url MATCHES "^git\\+")
+        return()
+    endif ()
+    set(_ac "")
+    file(READ "${stamp}" _text)
+    if (_text MATCHES "\ncommit=([0-9a-f]+)")
+        set(_ac "${CMAKE_MATCH_1}")
+    else ()
+        CmDepCacheDir(_root)
+        string(TOLOWER "${algo}" _adir)
+        _CmDepArchiveCommit(_ac "${_root}/archives/${_adir}/${hex}")
+    endif ()
+    _CmDepCheckPin(${name} "${url}" ${algo} ${hex} "${_ac}")
+endfunction()
+
 # The single fetch path. Obtains the archive <url> (verified against
 # <url_hash>, ALGO=HEX) and populates <cache>/<name>-<version>-<hash12>/,
 # returning that directory in out_var.
@@ -621,6 +671,7 @@ function(_CmDepPopulate out_var name version url url_hash)
     # Fast path, no lock: a stamped directory is complete and is only removed
     # by `cmdep gc` once unused for a while.
     if (EXISTS "${_stamp}")
+        _CmDepCheckStamp(${name} "${url}" ${_algo} ${_hex} "${_stamp}")
         _CmDepTouch("${_stamp}")
         return()
     endif ()
@@ -636,6 +687,7 @@ function(_CmDepPopulate out_var name version url url_hash)
     # Another process may have completed it while we waited.
     if (EXISTS "${_stamp}")
         file(LOCK "${_lock}" RELEASE)
+        _CmDepCheckStamp(${name} "${url}" ${_algo} ${_hex} "${_stamp}")
         return()
     endif ()
 
@@ -649,6 +701,13 @@ function(_CmDepPopulate out_var name version url url_hash)
     file(MAKE_DIRECTORY "${_tmp}")
 
     _CmDepAcquire(_blob _source ${name} "${url}" ${_algo} ${_hex} "${_tmp}")
+    set(_commit_line "")
+    if (url MATCHES "^git\\+")
+        _CmDepArchiveCommit(_ac "${_blob}")
+        if (_ac)
+            set(_commit_line "commit=${_ac}\n")
+        endif ()
+    endif ()
 
     _CmDepSetting(_push CMDEP_MIRROR_PUSH "")
     string(REGEX REPLACE "/+$" "" _push "${_push}")
@@ -695,7 +754,7 @@ function(_CmDepPopulate out_var name version url url_hash)
 
     # Stamp last, then publish atomically (same filesystem: .tmp is under _root).
     file(WRITE "${_content}/.cmake-dep-complete"
-        "name=${name}\nversion=${version}\nurl=${url}\nhash=${url_hash}\nsource=${_source}\n")
+        "name=${name}\nversion=${version}\nurl=${url}\nhash=${url_hash}\n${_commit_line}source=${_source}\n")
     file(RENAME "${_content}" "${_dest}")
     file(REMOVE_RECURSE "${_tmp}")
 

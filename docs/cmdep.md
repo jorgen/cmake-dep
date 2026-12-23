@@ -26,11 +26,38 @@ project's root: that's where it looks for the packages file.
 | `cmdep fetch` | Fetch everything in the packages file, plus the locked transitive packages, without a configure |
 | `cmdep lock` | Resolve the dependency graph into `cmdep.lock` ([details](dependencies.md#the-lockfile)) |
 | `cmdep lock --check` | Exit non-zero if `cmdep.lock` is missing or out of date |
+| `cmdep lock --reset-options` | Forget the `-D` options the lock has kept, and use only the ones given now |
+| `cmdep update <name> [<version>]` | Move one pin and make the lock again ([details](#updating-a-dependency)) |
 | `cmdep update` | Same as `cmdep lock` |
 | `cmdep tree` | Print the locked graph, with requests that were unified |
 
 `add` hashes whatever it downloads. If the project publishes checksums, compare them: the pin is
 only as good as the download it came from. (`--git` is different: git verifies the commit.)
+
+### Updating a dependency
+
+```bash
+cmdep update vio                      # a git package: the newest commit of its default branch
+cmdep update vio v1.2                 # a tag, a branch or a commit
+cmdep update fmt 12.3.0               # an archive: the version is replaced in its URL
+cmdep update odd 2.0 --url https://…  # where the version does not give the URL
+```
+
+`update` changes the version label, the URL or commit, and the hash in the packages file, and then
+makes `cmdep.lock` again if there is one. The rest of the file stays as it is, comments and layout
+included. If anything fails, neither file changes.
+
+- A package that is declared more than once (an archive for each platform) has all its declarations
+  moved.
+- A label that is a short commit id stays one. `--label <version>` sets it to something else.
+- An archive of a commit (`…/archive/<commit>.tar.gz`) takes the full id of the new commit.
+- Only what is written out in the declaration can be changed. One with a variable in it is left to you.
+- The hash is of what was downloaded just now, as with `add`.
+- A package that only a dependency declares is not yours to move. Declare it with `cmdep add` to
+  choose its version.
+
+Existing build trees follow at their next configure, unless they hold a pin given with `-D`
+([overriding](dependencies.md)).
 
 ### Mirrors and binaries
 
